@@ -2,6 +2,12 @@
 
 Build Windows x64 dependency bundles from a Linux machine. RepoPack is a local dashboard and command-line tool that exports a Git snapshot and its Windows `node_modules` into separate RAR files. A systemd timer can check the `dev` branch of each selected repository every night.
 
+**[▶ 30-second video walkthrough (MP4)](https://raw.githubusercontent.com/yeonatanRosental/deploymakerwindows/main/docs/media/walkthrough.mp4)** · [Animated preview](#build-and-download) · [Screenshots](#screenshots) · [Quick start](#quick-start)
+
+[![RepoPack desktop dashboard showing the latest dev branch, Windows x64 packages and two separate RAR downloads](docs/media/dashboard.png)](docs/media/dashboard.png)
+
+The walkthrough uses the real dashboard with fictional repositories and simulated build progress. On-screen captions follow a build from selecting a repo to finding its downloads and checking which archives the nightly job reused.
+
 ## Quick start
 
 Use an x86-64 Linux host with Python 3.12 or later, Git, curl, 64-bit Wine including `wineboot`, and `unrar` for extraction checks. Use a trusted desktop account. npm install scripts run with that account's permissions. Wine does not isolate those scripts from the host.
@@ -33,6 +39,8 @@ Open [RepoPack on this computer](http://127.0.0.1:8791/). The server binds to lo
 Setup downloads a pinned Windows Node.js 24.24.0 distribution and verifies its checksum. It uses an installed `rar` executable if available, otherwise it downloads a checksum-verified RAR 7.23 trial. See `.tools/rar/license.txt` for trial and licensing terms. The runtime, npm cache and RAR executable stay on the build host.
 
 ## Build and download
+
+![The user toggles Windows dependencies, starts a build, watches npm progress, and finds the Code and Modules downloads](docs/media/build.gif)
 
 1. Select an app. **Latest dev** fetches the remote `dev` branch over HTTPS without switching branches or changing working files. **Local** includes uncommitted edits and new files that Git has not ignored.
 2. Choose **Source code**, **node_modules** or both. Watch progress in **All builds**. Each verified archive becomes available as soon as it is ready.
@@ -89,6 +97,23 @@ python3 verify.py ExampleApp
 
 Unit tests use temporary fixtures. The second command extracts the latest paired build into a temporary directory and checks the dependencies with Windows Node.js under Wine. Omit the repository name to verify every configured app.
 
-## Dashboard theme
+## Screenshots
+
+Select a screenshot to open it at full size.
+
+<table>
+  <tr>
+    <th width="80%">Build history</th>
+    <th width="20%">Mobile layout</th>
+  </tr>
+  <tr>
+    <td><a href="docs/media/history.png"><img src="docs/media/history.png" alt="All builds shows a frontend install, an unchanged dev branch, and a new build reusing previous modules"></a></td>
+    <td><a href="docs/media/mobile.png"><img src="docs/media/mobile.png" alt="Narrow dashboard with stacked archive options and both downloads"></a></td>
+  </tr>
+</table>
+
+**All builds** shows the current npm step and file count. **Unchanged** links to both previous archives. **Reused modules** means a new source archive is paired with an existing dependency download.
+
+### Dashboard theme
 
 The retro interface has a motion toggle, a stills gallery and a popup cascade that closes with Escape. **Stills + credits** links to the source of each image. The gallery uses third-party imagery including stills from *Serial Experiments Lain*. Credits and links are in [web/wired.js](web/wired.js). All images load locally.

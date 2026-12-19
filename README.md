@@ -1,12 +1,14 @@
 # Deploy Maker Windows
 
-Build Windows x64 dependency bundles from a Linux machine. RepoPack is a local desktop dashboard and command-line tool that exports a Git snapshot and its Windows `node_modules` into separate RAR files. A systemd timer can check the `dev` branch of each selected repository every night.
+[![30-second walkthrough showing repository selection, Windows npm progress, separate RAR downloads and nightly build history](docs/media/walkthrough.webp)](https://raw.githubusercontent.com/yeonatanRosental/deploymakerwindows/main/docs/media/walkthrough.mp4)
 
-**[▶ 30-second video walkthrough (MP4)](https://raw.githubusercontent.com/yeonatanRosental/deploymakerwindows/main/docs/media/walkthrough.mp4)** · [Animated preview](#build-and-download) · [Build history](#build-history) · [Quick start](#quick-start)
+[Download the full-resolution video (MP4, 30 seconds)](https://raw.githubusercontent.com/yeonatanRosental/deploymakerwindows/main/docs/media/walkthrough.mp4) · The demo uses fictional repositories and simulated build progress.
 
 [![RepoPack desktop dashboard showing the latest dev branch, Windows x64 packages and two separate RAR downloads](docs/media/dashboard.png)](docs/media/dashboard.png)
 
-The walkthrough uses the real dashboard with fictional repositories and simulated build progress. On-screen captions follow a build from selecting a repo to finding its downloads and checking which archives the nightly job reused.
+Build Windows x64 dependency bundles from a Linux machine. RepoPack is a local desktop dashboard and command-line tool that exports a Git snapshot and its Windows `node_modules` into separate RAR files. A systemd timer can check the `dev` branch of each selected repository every night.
+
+[Quick start](#quick-start) · [Build and download](#build-and-download) · [Build history](#build-history)
 
 ## Quick start
 

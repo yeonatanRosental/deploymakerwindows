@@ -8,7 +8,7 @@
 
 Build Windows x64 dependency bundles from Linux. RepoPack exports a Git snapshot and its Windows `node_modules` into separate RAR files. It can check `dev` against each project's main branch at 02:00 and send a phone alert when package declarations differ.
 
-[Quick start](#quick-start) · [Phone commands](#phone-commands) · [Phone alerts](#phone-alerts) · [Package comparison](#package-comparison) · [Build and download](#build-and-download) · [Build history](#build-history)
+[Quick start](#quick-start) · [Phone commands](#phone-commands) · [Phone alerts](#phone-alerts) · [Package comparison](#package-comparison) · [Build and download](#build-and-download) · [Code Whitening Service](#optional-code-whitening-service) · [Build history](#build-history)
 
 ## Phone commands
 
@@ -24,7 +24,7 @@ After [pairing your phone](#phone-alerts) and [starting the listener](#start-the
 | **תבנה** | Opens the project menu. Reply with the system number, then **1** for Windows `node_modules`, **2** for source code or **3** for both. |
 | **ביטול** | Closes a pending menu. A build already in the queue continues. |
 
-For example, send **תבנה**, then **2**, then **3** to build both RARs for the second project. Each choice expires after five minutes. The last number queues a **Latest dev** build with the dashboard's usual reuse rules. RepoPack sends a queue confirmation and a completion or failure message. Download the files from the **Phone** row in **All builds** on the PC.
+For example, send **תבנה**, then **2**, then **3** to build both RARs for the second project. Each choice expires after five minutes. The last number queues a **Latest dev** build with the dashboard's usual reuse rules. RepoPack sends a queue confirmation and a completion or failure message. Find the files in the **Phone** row under **All builds** on the PC.
 
 The standalone **סטטוס** check leaves builds, saved dashboard reports and alert history alone. It has a 10-second cooldown. Numbered replies can follow each other immediately. The listener ignores messages older than 90 seconds on reconnect.
 
@@ -118,12 +118,22 @@ Local settings, delivery records and topics stay in ignored files. Keep `repos.j
 
 1. Select an app. **Latest dev** fetches the remote `dev` branch over HTTPS without switching branches or changing working files. **Local** includes uncommitted edits and new files that Git has not ignored.
 2. Choose **Source code**, **node_modules** or both. Watch progress in **All builds**. Each verified archive becomes available as soon as it is ready.
-3. Download both files from the same build row. Extract them into the same empty directory on Windows, preferably a short path like `C:\apps`. The two archives share a top-level app folder.
+3. Choose the files from the same build row. By default, **Code** and **Modules** download each RAR. Extract them into the same empty directory on Windows, preferably a short path like `C:\apps`. The two archives share a top-level app folder.
 4. Use Windows x64 Node.js 24 and supply any required environment files. Run your project's build or start scripts. Running `npm ci` on the destination replaces the extracted dependencies.
 
 The source archive excludes `.git`, `dist`, `node_modules`, build output, local environment files, npm configuration, key files and previous archives. Environment templates are retained. Inspect archives before sharing them because filename filters cannot detect secrets embedded in code or examples.
 
 The Windows build runs `npm install --include=dev` followed by `npm ci --include=dev` in disposable copies of applicable shared, backend, frontend and root packages. It includes optional dependencies and uses `--install-links` for portable copies. npm workspaces install at the root. Shared libraries are built before their consumers. The tool checks package resolution, Windows command shims, supported native modules and the RAR contents. Large packages with many small files can take several minutes under Wine.
+
+### Optional Code Whitening Service
+
+If you use a Code Whitening Service, copy [.env.example](.env.example) to `.env` beside `server.py`. Set `CODE_WHITENING_SERVICE_URL` to your service's HTTPS address. Leave credentials, query parameters and fragments out of the address. Keep `.env` private. A process environment variable with the same name takes priority.
+
+Restart the dashboard after changing the setting. For a systemd installation, run `systemctl --user restart windowspack-web.service` once the queue is idle.
+
+With a URL configured, **Code** and **Modules** reveal the verified RAR in your desktop file manager and open the service in a separate browser window. Choose what to upload there. RepoPack sends no archives, file paths or build details to the service. If your browser blocks the popup, use the **Open Code Whitening Service** link above the list.
+
+The dashboard uses the Linux desktop's FileManager1 interface through `busctl`, with `gio` as a fallback to open the folder. Reused modules can be in an older build folder. Leave the setting empty to keep browser downloads.
 
 ### Optional TypeScript fixes
 

@@ -27,6 +27,7 @@ build/
 *.7z
 .env
 .env.*
+!/.env.example
 .npmrc
 .yarnrc*
 .aws/

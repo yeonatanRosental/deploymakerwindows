@@ -12,6 +12,7 @@ const icons = {
   archive: '<path d="M3 3h18v5H3zM5 8v12h14V8M10 12h4"/>',
   terminal: '<path d="m4 6 6 6-6 6m9 0h7"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.25"/>',
+  folder: '<path d="M3 18V5a1 1 0 0 1 1-1h6l2 3h7a1 1 0 0 1 1 1v3M3 19h16l3-8H6l-3 8z"/>',
   download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
   check: '<path d="m5 12 4 4L19 6"/>',
   close: '<path d="m6 6 12 12M6 18 18 6"/>',
@@ -21,6 +22,7 @@ const icon = name => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
 document.querySelectorAll('[data-icon]').forEach(el => el.innerHTML = icon(el.dataset.icon))
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]))
 let repos=[], jobs=[], checks={}, token, selected, activity=false, pending=false, timer
+let codeWhiteningServiceEnabled=false, openingArchive=false
 const checking=new Set()
 const inProgress = job => ['running','queued'].includes(job.status)
 function elapsed(when) {
@@ -259,7 +261,15 @@ function render() {
     const status={unchanged:'Unchanged',ready:'Ready',running:'Building',queued:'Queued',failed:'Failed'}[j.status]
     const log=j.log.at(-1)
     const symbol={unchanged:'check',ready:'check',failed:'close',running:'loader',queued:'clock'}[j.status]
-    const files=j.files.map(f=>`<a href="/download/${j.id}/${f.kind}" class="file" title="${esc(f.name)}" download>${icon('download')}${f.kind==='code'?'Code':'Modules'} <small>${size(f.size)}</small></a>`).join('')
+    const files=j.files.map(f=>{
+      const label=f.kind==='code'?'Code':'Modules'
+      const caption=`${label} <small>${size(f.size)}</small>`
+      if(!codeWhiteningServiceEnabled){
+        return `<a href="/download/${encodeURIComponent(j.id)}/${encodeURIComponent(f.kind)}" class="file" title="${esc(f.name)}" download>${icon('download')}${caption}</a>`
+      }
+      const action='Show '+esc(f.name)+' in its folder and open the Code Whitening Service in a new window'
+      return `<button type="button" class="file" data-job="${esc(j.id)}" data-kind="${esc(f.kind)}" title="${action}" aria-label="${label} · ${action}">${icon('folder')}${caption}</button>`
+    }).join('')
     return `<article class="row">
       <div class="rowmain"><div class="rowtext">
         <div class="rowtitle"><strong>${esc(activity?name:(j.branch || selected.branch))}</strong>
@@ -279,6 +289,7 @@ function render() {
       </details></article>`
   }).join('') || '<div class="empty">'+icon('archive')+'<strong>No builds here yet</strong></div>'
   $('rows').innerHTML=html
+  $('archiveHint').hidden=!codeWhiteningServiceEnabled || !visible.some(job=>job.files.length)
   if(focused) $(focused)?.querySelector('summary').focus({preventScroll:true})
   $('tip').hidden=!visible.length || (!activity && !selected?.packages.length)
 }
@@ -287,6 +298,7 @@ async function load() {
   try {
     const state=await request('/api/state')
     ;({repos,jobs,token,checks={}}=state)
+    codeWhiteningServiceEnabled=state.codeWhiteningServiceEnabled===true
     $('phoneProjects').replaceChildren(...(state.phoneProjects||[]).map(([name,alias])=>{
       const item=document.createElement('li')
       const label=document.createElement('bdi')
@@ -354,6 +366,39 @@ async function poll() {
 $('repos').onclick=e=>{
   const id=e.target.closest('button')?.dataset.id
   if(id) choose(repos.find(r=>r.id===id))
+}
+$('rows').onclick=async e=>{
+  const button=e.target.closest('button.file')
+  if(!button || openingArchive) return
+  openingArchive=true
+  button.disabled=true
+  $('error').hidden=true
+  const {job,kind}=button.dataset
+  const fallback=$('codeWhiteningServiceLink')
+  fallback.hidden=true
+  fallback.removeAttribute('href')
+  // Reserve a window during the click, then wait for the server to verify the archive.
+  const popup=window.open('about:blank','_blank','popup=yes,width=1200,height=840')
+  if(popup) popup.opener=null
+  try {
+    const {codeWhiteningServiceUrl}=await request('/api/reveal/'+encodeURIComponent(job)+'/'+encodeURIComponent(kind),{
+      method:'POST',headers:{'X-RepoPack':token}
+    })
+    if(popup && !popup.closed) popup.location.replace(codeWhiteningServiceUrl)
+    else {
+      fallback.href=codeWhiteningServiceUrl
+      fallback.hidden=false
+      fallback.focus()
+      notify('RAR folder opened. Use the Code Whitening Service link if the window was blocked.')
+    }
+  } catch(error) {
+    popup?.close()
+    fail(error)
+    notify(error.message)
+  } finally {
+    button.disabled=false
+    openingArchive=false
+  }
 }
 $('emailSetup').onclick=async()=>{
   $('emailSetup').disabled=true

@@ -178,6 +178,10 @@ select option{background:#150d25;color:white}
 .primary:disabled{background:#a49bbd;color:#281e39}
 .primary:disabled:has(#build-label[data-busy]){background:repeating-linear-gradient(-45deg,#bcb1e4 0 9px,#d2c8fd 9px 18px);background-size:51px 51px;animation:stripes 2s steps(16) infinite}
 #history{margin-top:14px}
+#archiveHint{padding:9px 12px;color:#dfd6f5;background:#251943}
+#archiveHint svg{color:var(--blue)}
+#codeWhiteningServiceLink{color:var(--blue);font-weight:700}
+#codeWhiteningServiceLink:hover{color:var(--lime)}
 .text{font:600 .82rem var(--mono);text-decoration:underline}
 .text:hover{color:#451464}
 #filterLabel select{font-size:.8rem;padding:3px 29px 3px 8px;color:#170924;background:#ddd2fa}
@@ -198,6 +202,7 @@ select option{background:#150d25;color:white}
 .files{gap:9px;flex-wrap:wrap}
 .file{padding:9px 12px;font-weight:650;font-size:.92rem;background:#c4b5ea;box-shadow:var(--bevel);color:#190e34;text-decoration:none}
 .file:hover{background:var(--lime)}
+.file:disabled{opacity:.65;cursor:progress}
 .file small{color:#48355a;font-size:.8rem;font-weight:500}
 summary{display:flex;gap:5px;align-items:center;cursor:pointer;color:#bcaada;font-size:.86rem;margin-top:8px;overflow-wrap:anywhere}
 summary:hover{color:var(--lime)}

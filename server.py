@@ -1,4 +1,4 @@
-"""Local-only repository browser, job queue and verified RAR downloads."""
+"""Local-only repository browser, job queue and desktop RAR selection."""
 import json
 import mimetypes
 import os
@@ -29,6 +29,32 @@ CHECKING = set()
 EMAIL_SETUP = threading.Lock()
 PHONE_SETUP = threading.Lock()
 JOB_ID = re.compile(r"[0-9]{8}-[0-9]{6}-[a-f0-9]{10}")
+
+
+def load_code_whitening_service_url(path):
+    """Read just this setting, without sourcing the file or exporting it to builds."""
+    key = "CODE_WHITENING_SERVICE_URL"
+    value = os.environ.get(key, "")
+    if key not in os.environ and path.is_file():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            name, sep, raw = line.partition("=")
+            if sep and name.strip() == key:
+                value = raw.strip()
+                if len(value) >= 2 and value[0] in ("'", '"') and value[0] == value[-1]:
+                    value = value[1:-1]
+    if not value:
+        return ""
+    try:
+        parsed = urlsplit(value)
+        if (parsed.scheme == "https" and parsed.hostname and parsed.port != 0
+                and parsed.username is None and not re.search(r"[\s\\?#\x00-\x1f\x7f]", value)):
+            return value
+    except ValueError:
+        pass
+    raise ValueError(f"{key} must be an HTTPS URL without credentials, query or fragment")
+
+
+CODE_WHITENING_SERVICE_URL = load_code_whitening_service_url(HOME / ".env")
 
 
 def repository_info(repo):
@@ -139,12 +165,39 @@ def activity():
                 phoneEnabled=bool(phone_alerts.settings(OUT).get("enabled")))
 
 
+def verified_archive(job_id, kind):
+    """Resolve the original RAR, including reused archives, from server-side metadata."""
+    try:
+        job = read_job(OUT / job_id)
+        if job:
+            entry = next(f for f in job["files"] if f["kind"] == kind)
+            return archive_path(job, entry)
+    except (OSError, ValueError, KeyError, TypeError, StopIteration):
+        return None
+
+
+def reveal_archive(path):
+    """Select the exact RAR in the desktop file manager, or open its containing folder."""
+    interface = "org.freedesktop.FileManager1"
+    try:
+        subprocess.run(["busctl", "--user", "--timeout=4s", "call", interface,
+                        "/org/freedesktop/FileManager1", interface, "ShowItems",
+                        "ass", "1", path.as_uri(), ""], check=True, timeout=5, capture_output=True)
+    except (OSError, subprocess.SubprocessError):
+        # Some desktops associate directories with a terminal. Prefer a file manager.
+        dolphin = "/usr/share/applications/org.kde.dolphin.desktop"
+        command = ["gio", "launch", dolphin] if os.path.isfile(dolphin) else ["gio", "open"]
+        subprocess.run([*command, path.parent], check=True, timeout=5,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 class Handler(BaseHTTPRequestHandler):
     def send_headers(self, status, content_type, length):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(length))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Content-Security-Policy",
@@ -172,6 +225,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(asset.read_bytes(), mime=mime if mime.startswith("image/") else mime + "; charset=utf-8")
         if route == "/api/state":
             return self.reply(dict(repos=[repository_info(r) for r in applications()],
+                                   codeWhiteningServiceEnabled=bool(CODE_WHITENING_SERVICE_URL),
                                    phoneProjects=list(phone_menu.SYSTEMS.items()),
                                    **activity(), scheduled=timer_active(), token=TOKEN))
         if route == "/api/activity":
@@ -179,29 +233,32 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/jobs":
             return self.reply(dashboard_jobs())
         match = re.fullmatch(r"/download/([a-f0-9-]+)/(code|modules)", route)
-        if match and (job := read_job(OUT / match[1])):
-            entry = next((f for f in job["files"] if f["kind"] == match[2]), None)
-            if entry:
+        if match and not CODE_WHITENING_SERVICE_URL and (path := verified_archive(*match.groups())):
+            with path.open("rb") as archive:
+                self.send_headers(200, "application/vnd.rar", os.fstat(archive.fileno()).st_size)
+                self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(path.name))
+                self.end_headers()
                 try:
-                    path = archive_path(job, entry)
-                except (OSError, ValueError, KeyError):
-                    return self.reply({"error": "Original archive unavailable"}, 404)
-                else:
-                    with path.open("rb") as archive:
-                        self.send_headers(200, "application/vnd.rar", entry["size"])
-                        self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(path.name))
-                        self.end_headers()
-                        try:
-                            shutil.copyfileobj(archive, self.wfile)
-                        except (BrokenPipeError, ConnectionResetError):
-                            pass
-                    return
+                    shutil.copyfileobj(archive, self.wfile)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+            return
         self.reply({"error": "File unavailable"}, 404)
 
     def do_POST(self):
         if (not self.local() or self.headers.get("Origin") != "http://" + self.headers["Host"]
                 or self.headers.get("X-RepoPack") != TOKEN):
             return self.reply({"error": "Reload this page and try again."}, 403)
+        match = re.fullmatch(r"/api/reveal/([a-f0-9-]+)/(code|modules)", self.path)
+        if match and CODE_WHITENING_SERVICE_URL:
+            path = verified_archive(*match.groups())
+            if not path:
+                return self.reply({"error": "This RAR is missing or incomplete. Rebuild it first."}, 404)
+            try:
+                reveal_archive(path)
+            except (OSError, subprocess.SubprocessError):
+                return self.reply({"error": "Could not open the RAR folder. Check your desktop session."}, 503)
+            return self.reply({"opened": True, "codeWhiteningServiceUrl": CODE_WHITENING_SERVICE_URL})
         if self.path.startswith("/api/phone/"):
             action = self.path.removeprefix("/api/phone/")
             if not PHONE_SETUP.acquire(blocking=False):
@@ -274,6 +331,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    os.environ.pop("CODE_WHITENING_SERVICE_URL", None)
     os.umask(0o077)
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     print(f"RepoPack at http://127.0.0.1:{PORT}", flush=True)

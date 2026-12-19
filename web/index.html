@@ -114,6 +114,12 @@
           <label id="filterLabel" hidden><select id="filter" aria-label="Filter builds"><option value="all">All statuses</option><option value="running">In progress</option><option value="ready">Ready</option><option value="unchanged">Unchanged</option><option value="failed">Failed</option></select><span data-icon="chevron"></span></label>
           <button class="text" id="activityLink">View all builds</button>
         </div>
+        <p id="archiveHint" class="tip" hidden>
+          <span data-icon="folder"></span>
+          <span>Code and Modules show the RAR in its folder and open the Code Whitening Service in a new window. You choose what to upload.
+            <a id="codeWhiteningServiceLink" target="_blank" rel="noopener noreferrer" hidden>Open Code Whitening Service ↗</a>
+          </span>
+        </p>
         <div id="rows"></div>
       </section>
       <p class="tip" id="tip"><span data-icon="info"></span>Extract both RARs into the same folder on Windows. Running npm ci there replaces the extracted modules.</p>

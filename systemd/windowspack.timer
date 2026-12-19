@@ -1,0 +1,11 @@
+[Unit]
+Description=Build Windows archives every day at 02:00 local time
+
+[Timer]
+OnCalendar=*-*-* 02:00:00
+Persistent=true
+AccuracySec=1s
+Unit=windowspack.service
+
+[Install]
+WantedBy=timers.target

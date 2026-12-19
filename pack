@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Make separate code and Windows x64 node_modules RARs from local Git repositories."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import os
+import sys
+from packer import Job, REPOS, applications, components
+from runtime import Windows, rar_program
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("repos", nargs="*", help="repo paths under the repos folder")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--list", action="store_true", help="list configured applications")
+    action.add_argument("--all", action="store_true", help="package all configured applications")
+    action.add_argument("--setup", action="store_true", help="check Wine, Windows Node, npm and RAR")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--code-only", action="store_true")
+    mode.add_argument("--modules-only", action="store_true")
+    parser.add_argument("--local", action="store_true", help="use working tree instead of fresh dev branch")
+    parser.add_argument("--offline", action="store_true", help="use local source and the Windows npm cache")
+    parser.add_argument("--daily", action="store_true", help="label builds as scheduled")
+    parser.add_argument("--jobs", type=int, choices=range(1, 7), default=2)
+    args = parser.parse_args()
+    if not args.setup and not applications():
+        print("No apps found. List trusted sibling Git folders in repos.json. See repos.example.json.",
+              file=sys.stderr)
+        return 1 if args.all or args.repos else 0
+    if args.list or not (args.repos or args.all or args.setup):
+        for app in applications():
+            parts = ", ".join("root" if p == "." else p for p in components(app)) or "source only"
+            print(f"{str(app.relative_to(REPOS)):30} dev       {parts}")
+        print("\nRun ./pack <app> or ./pack --all")
+        return 0
+    if args.setup:
+        print("RAR", rar_program())
+        Windows()
+        return 0
+    repos = applications() if args.all else []
+    for name in args.repos:
+        repo = (REPOS / name).resolve()
+        if repo not in applications():
+            parser.error(f"Select a configured app from --list. Unknown app {name}")
+        if repo not in repos:
+            repos.append(repo)
+    mode = "code" if args.code_only else "modules" if args.modules_only else "both"
+    source = "local" if args.local or args.offline else "latest"
+    jobs = [Job(r, source, mode, "daily" if args.daily else "manual", args.offline) for r in repos]
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        results = list(pool.map(lambda job: job.run(), jobs))
+    return int(not all(results))
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    sys.exit(main())

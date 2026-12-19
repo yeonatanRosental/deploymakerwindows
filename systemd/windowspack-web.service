@@ -1,0 +1,13 @@
+[Unit]
+Description=Local WindowsPack repository dashboard
+
+[Service]
+Type=simple
+WorkingDirectory=%h/deploymakerwindows
+ExecStart=/usr/bin/python3 ./server.py
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+
+[Install]
+WantedBy=default.target

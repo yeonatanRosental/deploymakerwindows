@@ -1,0 +1,217 @@
+"""Local-only repository browser, job queue and verified RAR downloads."""
+import json
+import mimetypes
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import threading
+import time
+from runtime import DRIVE
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import quote, urlsplit
+
+from packer import APP_NAMES, HOME, OUT, REPOS, Job, applications, archive_path, components, git, remote
+
+PORT = 8791
+HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+TOKEN = secrets.token_urlsafe(24)
+JOBS = ThreadPoolExecutor(max_workers=2)
+LOCK = threading.Lock()
+JOB_ID = re.compile(r"[0-9]{8}-[0-9]{6}-[a-f0-9]{10}")
+
+
+def repository_info(repo):
+    local = git(repo, "rev-parse", "--abbrev-ref", "HEAD").decode().strip()
+    try:
+        label = urlsplit(remote(repo)).path.strip("/").removesuffix(".git")
+    except (ValueError, subprocess.CalledProcessError):
+        label = "Local checkout"
+    targets = components(repo)
+    return dict(id=str(repo.relative_to(REPOS)), name=repo.name, remote=label,
+                branch="dev", local=local,
+                packages=[p if p != "." else "Root" for p in targets])
+
+
+def read_job(folder):
+    if not JOB_ID.fullmatch(folder.name) or folder.is_symlink():
+        return
+    try:
+        job = json.loads((folder / "job.json").read_bytes())
+    except (OSError, ValueError):
+        return
+    if job.get("id") != folder.name or job.get("repo") not in APP_NAMES:
+        return
+    if job["status"] in ("running", "queued") and job.get("pid"):
+        try:
+            os.kill(job["pid"], 0)
+        except ProcessLookupError:
+            job.update(status="failed")
+            job["log"].append("Build interrupted. Start a new build to retry.")
+    return job
+
+
+def history():
+    grouped = {}
+    if OUT.is_dir():
+        for folder in sorted(OUT.iterdir(), reverse=True):
+            if job := read_job(folder):
+                group = grouped.setdefault(job["repo"], [])
+                if len(group) < 40 or job["status"] in ("running", "queued"):
+                    group.append(job)
+    return sorted((j for rows in grouped.values() for j in rows),
+                  key=lambda j: j["created"], reverse=True)
+
+
+def timer_active():
+    try:
+        return subprocess.run(["systemctl", "--user", "is-active", "--quiet", "windowspack.timer"],
+                              capture_output=True, timeout=3).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+# Never walk dependency trees in HTTP threads. All tabs share one pending scan.
+STATS_LOCK = threading.Lock()
+COUNTER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="install-count")
+SCAN = None
+COUNT_INTERVAL = 8
+COUNTS = {}
+
+
+def count_installs(stages):
+    folders = list(DRIVE.glob("pack-*"))
+    for key, (repo, staging) in stages.items():
+        _, stage, _ = key
+        roots = [d / repo for d in folders if (staging is None or staging == d.name)
+                 and (d / repo).is_dir()]
+        count = None
+        if len(roots) == 1:
+            path = roots[0] / (stage if stage != repo else ".") / "node_modules"
+            if path.is_dir() and not path.is_symlink():
+                count = sum(len(files) for _, _, files in os.walk(path))
+        with STATS_LOCK:
+            COUNTS[key] = (time.monotonic(), count)
+
+
+def dashboard_jobs():
+    global SCAN
+    rows = history()
+    with STATS_LOCK:
+        now = time.monotonic()
+        active = set()
+        due = {}
+        for row in rows:
+            if row["status"] != "running":
+                continue
+            stage, marker, cmd = row["log"][-1].partition(" · npm ")
+            if not marker or not cmd.startswith(("install ", "ci ")):
+                continue
+            if stage.lower() not in ("sharedfiles", "shared", "frontend", "backend") and stage != row["repo"]:
+                continue
+            key = (row["id"], stage, cmd)
+            active.add(key)
+            measured, count = COUNTS.get(key, (None, None))
+            if count is not None:
+                row["installedFiles"] = count
+            if measured is None or now - measured >= COUNT_INTERVAL:
+                due[key] = (row["repo"], row.get("staging"))
+        for key in set(COUNTS) - active:
+            del COUNTS[key]
+        if due and (SCAN is None or SCAN.done()):
+            SCAN = COUNTER.submit(count_installs, due)
+    return rows
+
+
+class Handler(BaseHTTPRequestHandler):
+    def send_headers(self, status, content_type, length):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(length))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
+
+    def reply(self, value, status=200, mime="application/json; charset=utf-8"):
+        data = value if isinstance(value, bytes) else json.dumps(value).encode()
+        self.send_headers(status, mime, len(data))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def local(self):
+        return (self.headers.get("Host") in HOSTS and
+                self.headers.get("Sec-Fetch-Site", "none") in ("same-origin", "none"))
+
+    def do_GET(self):
+        route = urlsplit(self.path).path
+        if not self.local() and not (self.headers.get("Host") in HOSTS and route == "/"):
+            return self.reply({"error": "Local access only"}, 403)
+        if route in ("/", "/ui.js", "/styles.css", "/mark.svg", "/wired.js",
+                     "/images/eyes.webp", "/images/wired.webp", "/images/hood.jpg",
+                     "/images/lain-wires.jpg", "/images/navi.jpg", "/images/wires.jpg", "/images/street.jpg"):
+            asset = HOME / "web" / ("index.html" if route == "/" else route[1:])
+            mime = mimetypes.guess_type(asset)[0]
+            return self.reply(asset.read_bytes(), mime=mime if mime.startswith("image/") else mime + "; charset=utf-8")
+        if route == "/api/state":
+            return self.reply(dict(repos=[repository_info(r) for r in applications()],
+                                   jobs=dashboard_jobs(), scheduled=timer_active(), token=TOKEN))
+        if route == "/api/jobs":
+            return self.reply(dashboard_jobs())
+        match = re.fullmatch(r"/download/([a-f0-9-]+)/(code|modules)", route)
+        if match and (job := read_job(OUT / match[1])):
+            entry = next((f for f in job["files"] if f["kind"] == match[2]), None)
+            if entry:
+                try:
+                    path = archive_path(job, entry)
+                except (OSError, ValueError, KeyError):
+                    return self.reply({"error": "Original archive unavailable"}, 404)
+                else:
+                    with path.open("rb") as archive:
+                        self.send_headers(200, "application/vnd.rar", entry["size"])
+                        self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(path.name))
+                        self.end_headers()
+                        try:
+                            shutil.copyfileobj(archive, self.wfile)
+                        except (BrokenPipeError, ConnectionResetError):
+                            pass
+                    return
+        self.reply({"error": "File unavailable"}, 404)
+
+    def do_POST(self):
+        if (not self.local() or self.headers.get("Origin") != "http://" + self.headers["Host"]
+                or self.headers.get("X-RepoPack") != TOKEN):
+            return self.reply({"error": "Reload this page to start a build."}, 403)
+        if self.path != "/api/jobs":
+            return self.reply({"error": "Unknown route"}, 404)
+        try:
+            size = int(self.headers.get("Content-Length", 0))
+            if not 0 < size <= 2048:
+                raise ValueError
+            body = json.loads(self.rfile.read(size))
+            repo = next(r for r in applications() if str(r.relative_to(REPOS)) == body["repo"])
+            source, mode = body["source"], body["mode"]
+            if source not in ("local", "latest") or mode not in ("code", "modules", "both"):
+                raise ValueError
+        except (KeyError, ValueError, TypeError, StopIteration):
+            return self.reply({"error": "Choose a repository and at least one archive."}, 400)
+        with LOCK:
+            running = [j for j in history() if j["status"] in ("queued", "running")]
+            for j in running:
+                if (j["repo"], j["source"], j["mode"]) == (body["repo"], source, mode):
+                    return self.reply({"error": "This build is already in progress."}, 409)
+            if len(running) >= 16:
+                return self.reply({"error": "Queue is full. Try again after a build finishes."}, 429)
+            job = Job(repo, source, mode, "web")
+            JOBS.submit(job.run)
+            return self.reply(dict(id=job.id), 202)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    print(f"RepoPack at http://127.0.0.1:{PORT}", flush=True)
+    server.serve_forever()

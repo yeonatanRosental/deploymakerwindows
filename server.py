@@ -13,13 +13,19 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote, urlsplit
 
-from packer import APP_NAMES, HOME, OUT, REPOS, Job, applications, archive_path, components, git, remote
+import package_checks
+import mail_alerts
+import phone_alerts
+from packer import APP_NAMES, HOME, OUT, REPOS, Job, applications, archive_path, check_packages, components, git, remote
 
 PORT = 8791
 HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 TOKEN = secrets.token_urlsafe(24)
 JOBS = ThreadPoolExecutor(max_workers=2)
 LOCK = threading.Lock()
+CHECKING = set()
+EMAIL_SETUP = threading.Lock()
+PHONE_SETUP = threading.Lock()
 JOB_ID = re.compile(r"[0-9]{8}-[0-9]{6}-[a-f0-9]{10}")
 
 
@@ -31,7 +37,7 @@ def repository_info(repo):
         label = "Local checkout"
     targets = components(repo)
     return dict(id=str(repo.relative_to(REPOS)), name=repo.name, remote=label,
-                branch="dev", local=local,
+                branch="dev", mainBranch=package_checks.main_branch(repo.name), local=local,
                 packages=[p if p != "." else "Root" for p in targets])
 
 
@@ -125,6 +131,12 @@ def dashboard_jobs():
     return rows
 
 
+def activity():
+    return dict(jobs=dashboard_jobs(), checks={name: package_checks.read(OUT, name) for name in APP_NAMES},
+                emailEnabled=bool(mail_alerts.settings(OUT).get("sender")),
+                phoneEnabled=bool(phone_alerts.settings(OUT).get("enabled")))
+
+
 class Handler(BaseHTTPRequestHandler):
     def send_headers(self, status, content_type, length):
         self.send_response(status)
@@ -134,7 +146,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Content-Security-Policy",
-                         "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
+                         "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
 
     def reply(self, value, status=200, mime="application/json; charset=utf-8"):
         data = value if isinstance(value, bytes) else json.dumps(value).encode()
@@ -158,7 +170,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(asset.read_bytes(), mime=mime if mime.startswith("image/") else mime + "; charset=utf-8")
         if route == "/api/state":
             return self.reply(dict(repos=[repository_info(r) for r in applications()],
-                                   jobs=dashboard_jobs(), scheduled=timer_active(), token=TOKEN))
+                                   **activity(), scheduled=timer_active(), token=TOKEN))
+        if route == "/api/activity":
+            return self.reply(activity())
         if route == "/api/jobs":
             return self.reply(dashboard_jobs())
         match = re.fullmatch(r"/download/([a-f0-9-]+)/(code|modules)", route)
@@ -184,8 +198,34 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if (not self.local() or self.headers.get("Origin") != "http://" + self.headers["Host"]
                 or self.headers.get("X-RepoPack") != TOKEN):
-            return self.reply({"error": "Reload this page to start a build."}, 403)
-        if self.path != "/api/jobs":
+            return self.reply({"error": "Reload this page and try again."}, 403)
+        if self.path.startswith("/api/phone/"):
+            action = self.path.removeprefix("/api/phone/")
+            if not PHONE_SETUP.acquire(blocking=False):
+                return self.reply({"error": "A phone setup action is already running."}, 409)
+            try:
+                return self.reply(phone_alerts.configure(OUT, action))
+            except ValueError as exc:
+                return self.reply({"error": str(exc)}, 400)
+            except OSError:
+                message = ("Test failed. Check your connection to ntfy.sh and try again."
+                           if action == "test" else "Could not update local phone settings.")
+                return self.reply({"error": message}, 502)
+            finally:
+                PHONE_SETUP.release()
+        if self.path == "/api/setup-email":
+            if not EMAIL_SETUP.acquire(blocking=False):
+                return self.reply({"error": "Email setup is already open on the desktop."}, 409)
+            try:
+                saved = mail_alerts.setup(OUT)
+                return self.reply(dict(saved=saved))
+            except ValueError as exc:
+                return self.reply({"error": str(exc)}, 400)
+            except (OSError, subprocess.SubprocessError):
+                return self.reply({"error": "Email setup failed. Check your Gmail app password, network and keyring."}, 502)
+            finally:
+                EMAIL_SETUP.release()
+        if self.path not in ("/api/jobs", "/api/check-packages"):
             return self.reply({"error": "Unknown route"}, 404)
         try:
             size = int(self.headers.get("Content-Length", 0))
@@ -193,10 +233,23 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
             body = json.loads(self.rfile.read(size))
             repo = next(r for r in applications() if str(r.relative_to(REPOS)) == body["repo"])
+        except (KeyError, ValueError, TypeError, StopIteration):
+            return self.reply({"error": "Choose a repository."}, 400)
+        if self.path == "/api/check-packages":
+            with LOCK:
+                if repo in CHECKING:
+                    return self.reply({"error": "A package check is already running."}, 409)
+                CHECKING.add(repo)
+            try:
+                return self.reply(check_packages(repo))
+            finally:
+                with LOCK:
+                    CHECKING.discard(repo)
+        try:
             source, mode = body["source"], body["mode"]
             if source not in ("local", "latest") or mode not in ("code", "modules", "both"):
                 raise ValueError
-        except (KeyError, ValueError, TypeError, StopIteration):
+        except (KeyError, ValueError, TypeError):
             return self.reply({"error": "Choose a repository and at least one archive."}, 400)
         with LOCK:
             running = [j for j in history() if j["status"] in ("queued", "running")]

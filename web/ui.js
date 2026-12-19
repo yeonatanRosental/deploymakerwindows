@@ -20,7 +20,8 @@ const icons = {
 const icon = name => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">'+icons[name]+'</svg>'
 document.querySelectorAll('[data-icon]').forEach(el => el.innerHTML = icon(el.dataset.icon))
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]))
-let repos=[], jobs=[], token, selected, activity=false, pending=false, timer
+let repos=[], jobs=[], checks={}, token, selected, activity=false, pending=false, timer
+const checking=new Set()
 const inProgress = job => ['running','queued'].includes(job.status)
 function elapsed(when) {
   const seconds=Math.max(0,Math.floor(Date.now()/1000)-when)
@@ -46,15 +47,161 @@ async function request(path, options) {
   if (!res.ok) throw Error(data.error || 'Request failed')
   return data
 }
+function packageBadge(repo) {
+  const report=checks[repo.id]
+  if(report?.status==='different'){
+    const n=report.changes.length
+    const note=esc(n+' package '+(n===1?'difference':'differences')+' between '+report.mainBranch+' and dev')
+    return `<small class="packageWarning" title="${note}" aria-label="${note}">! ${n}</small>`
+  }
+  if(report?.status==='unavailable') return '<small class="packageWarning" title="Package check unavailable" aria-label="Package check unavailable">?</small>'
+  return '<small>'+esc(repo.branch)+'</small>'
+}
 function sidebar() {
   const q=$('search').value.trim().toLowerCase()
   $('count').textContent=repos.length
   const matching=repos.filter(r=>(r.id+' '+r.remote).toLowerCase().includes(q))
   $('repos').innerHTML=matching.map(r=>`<button class="repo ${!activity && selected?.id===r.id?'active':''}" data-id="${esc(r.id)}">
-    ${icon('repo')}<span>${esc(r.name)}</span><small>${esc(r.branch)}</small></button>`).join('') || '<p>No repositories found</p>'
+    ${icon('repo')}<span>${esc(r.name)}</span>${packageBadge(r)}</button>`).join('') || '<p>No repositories found</p>'
+}
+function checkButton() {
+  const busy=checking.has(selected.id)
+  $('checkNow').disabled=busy
+  $('checkNow').textContent=busy?'Checking…':'Check now'
+}
+function emailButton(enabled) {
+  $('emailSetup').classList.toggle('enabled',enabled)
+  $('emailLabel').textContent=enabled?'Email alerts on':'Set up email'
+}
+let pairing=null, phoneBusy=false
+function phoneButton(enabled) {
+  $('phoneSetup').classList.toggle('enabled',enabled)
+  $('phoneLabel').textContent=enabled?'Phone alerts on':'Phone alerts'
+  $('phoneState').textContent=enabled?'Alerts on':'Alerts off'
+  $('phoneState').classList.toggle('enabled',enabled)
+  $('phoneEnable').hidden=!!enabled
+  $('phoneDisable').hidden=!enabled
+}
+function phoneFeedback(message,problem=false) {
+  $('phoneFeedback').classList.toggle('problem',problem)
+  $('phoneFeedback').textContent=message
+}
+function showPhoneQr(device) {
+  const android=device==='android'
+  $('android').setAttribute('aria-pressed',String(android))
+  $('iphone').setAttribute('aria-pressed',String(!android))
+  $('ntfyApp').href=android?'https://play.google.com/store/apps/details?id=io.heckel.ntfy':'https://apps.apple.com/app/ntfy/id1625396347'
+  $('phoneInstructions').textContent=android
+    ?'Scan the QR code with your camera to subscribe, or tap + in ntfy and enter the topic below.'
+    :'Copy the topic from the QR code or the text below. Tap + in ntfy and paste it as the topic.'
+  const png=pairing?.[device]
+  $('phoneQr').hidden=!png
+  $('qrFallback').hidden=!!png
+  $('qrFallback').textContent=pairing?'Use the topic name to subscribe':'Preparing QR…'
+  if(png) $('phoneQr').src='data:image/png;base64,'+png
+  else $('phoneQr').removeAttribute('src')
+}
+async function phoneAction(action) {
+  if(phoneBusy) return
+  phoneBusy=true
+  const buttons=['phoneSetup','phoneTest','phoneEnable','phoneDisable','topicCopy']
+  buttons.forEach(id=>$(id).disabled=true)
+  phoneFeedback(action==='test'?'Sending test…':'')
+  try {
+    const result=await request('/api/phone/'+action,{method:'POST',headers:{'X-RepoPack':token}})
+    phoneButton(result.enabled)
+    if(action==='pair' && $('phone').open){
+      pairing=result
+      $('phoneTopic').value=result.topic
+      showPhoneQr($('iphone').getAttribute('aria-pressed')==='true'?'iphone':'android')
+    } else if(action==='test'){
+      phoneFeedback(result.enabled?'ntfy accepted the test. Check your phone.':'Check your phone. If the test arrived, click Enable alerts.')
+    } else if(action==='enable'){
+      phoneFeedback('Alerts are on for new package differences, including the 02:00 check.')
+    } else if(action==='disable'){
+      $('phone').close()
+      notify('Phone alerts off. Pair again for a new topic.')
+    }
+  } catch(e){phoneFeedback(e.message,true)}
+  finally {
+    phoneBusy=false
+    buttons.forEach(id=>$(id).disabled=id!=='phoneSetup' && !pairing)
+  }
+}
+$('phoneSetup').onclick=()=>{
+  $('phone').showModal()
+  phoneAction('pair')
+}
+function phoneLink() {
+  if(location.hash==='#phone-alerts' && token){
+    history.replaceState(null,'',location.pathname+location.search)
+    if(!$('phone').open) $('phoneSetup').click()
+  }
+}
+window.addEventListener('hashchange',phoneLink)
+$('phoneClose').onclick=()=>$('phone').close()
+$('phone').onclose=()=>{
+  pairing=null
+  $('phoneTopic').value=''
+  showPhoneQr('android')
+  phoneFeedback('')
+}
+$('android').onclick=()=>showPhoneQr('android')
+$('iphone').onclick=()=>showPhoneQr('iphone')
+$('topicCopy').onclick=async()=>{
+  try {await navigator.clipboard.writeText($('phoneTopic').value);phoneFeedback('Topic copied.')}
+  catch { $('phoneTopic').select();phoneFeedback('Press Ctrl+C to copy the topic.') }
+}
+$('phoneTest').onclick=()=>phoneAction('test')
+$('phoneEnable').onclick=()=>phoneAction('enable')
+$('phoneDisable').onclick=()=>{
+  if(confirm('Turn off phone alerts and forget this topic? You will need to subscribe again.')) phoneAction('disable')
+}
+function renderComparison() {
+  if(!selected) return
+  checkButton()
+  const report=checks[selected.id] || {}
+  const branch=report.mainBranch || selected.mainBranch
+  $('checkNow').title='Fetch '+branch+' and dev over HTTPS without building archives'
+  const changes=report.changes || []
+  const n=changes.length
+  const extra=changes.filter(c=>report.extra.includes(c.file)).length
+  const scope=extra===n && n?' · outside dev install':''
+  const message={
+    different:'⚠ '+n+' package '+(n===1?'difference':'differences')+scope,
+    match:'✓ Packages match',
+    unavailable:'Check unavailable · '+report.reason
+  }[report.status] || 'Packages unchecked'
+  $('comparison').dataset.status=report.status || ''
+  const mail={sent:'Email sent',retry:'Email failed · retry on next check'}[report.emailStatus]
+  const push={sent:'Sent to ntfy',retry:'Phone alert failed · retry on next check'}[report.phoneStatus]
+  $('checkStatus').innerHTML='<strong>'+esc(branch)+' vs dev</strong><b>'+esc(message)+'</b>'+
+    (report.checked?'<small>Checked '+fmt.format(report.checked*1000)+'</small>':'')+
+    (mail?'<small>'+mail+'</small>':'')+(push?'<small>'+push+'</small>':'')
+  $('checkDetails').hidden=!n
+  if(!n){
+    $('checkDetails').open=false
+    $('changeTable').replaceChildren()
+    return
+  }
+  const onlyMain=changes.filter(c=>c.dev===null).length
+  const onlyDev=changes.filter(c=>c.main===null).length
+  const counts=[[onlyMain,'only on '+branch],[onlyDev,'only on dev'],[n-onlyDev-onlyMain,'changed']]
+  $('changeCounts').textContent=counts.filter(([count])=>count).map(([count,label])=>count+' '+label).join(' · ')+' — view packages'
+  const value=v=>v===null?'<span class="absent">Absent</span>':'<code>'+esc(v)+'</code>'
+  let file=''
+  const rows=changes.map(c=>{
+    const badge=report.extra.includes(c.file)?'<small>Outside dev install</small>':''
+    const group=c.file===file?'':`<tr><th colspan="3" class="manifest">${esc(c.file)}${badge}</th></tr>`
+    file=c.file
+    return group+`<tr><td><code>${esc(c.name)}</code><small>${esc(c.section)}</small></td><td>${value(c.main)}</td><td>${value(c.dev)}</td></tr>`
+  }).join('')
+  $('changeTable').innerHTML=`<table aria-label="Package differences"><thead><tr><th>Package</th><th>${esc(branch)} · ${esc(report.main.slice(0,8))}</th><th>dev · ${esc(report.dev.slice(0,8))}</th></tr></thead><tbody>${rows}</tbody></table>`
 }
 function choose(repo) {
+  if(selected?.id!==repo.id) $('checkDetails').open=false
   selected=repo
+  renderComparison()
   document.dispatchEvent(new CustomEvent('tune', {detail:repos.indexOf(repo)+1}))
   localStorage.setItem('repo',repo.id)
   $('title').textContent=repo.name
@@ -117,7 +264,8 @@ function render() {
       <div class="rowmain"><div class="rowtext">
         <div class="rowtitle"><strong>${esc(activity?name:(j.branch || selected.branch))}</strong>
         <span class="status ${j.status}">${icon(symbol)}${status}</span></div>
-        <div class="metadata">${activity && j.branch ? esc(j.branch)+' · ':''}${j.commit?'<code>'+esc(j.commit.slice(0,8))+'</code> · ':''}${fmt.format(j.created*1000)} · ${j.trigger==='daily'?'Scheduled':'Manual'}${inProgress(j)?' · <span data-since="'+j.created+'">'+elapsed(j.created)+'</span>':''}</div>
+        ${j.packageChanges?`<small class="jobWarning">⚠ ${esc(j.mainBranch || 'main')} vs dev · ${Number(j.packageChanges)} package ${j.packageChanges===1?'difference':'differences'}</small>`:j.packageStatus==='unavailable'?'<small class="jobWarning">Package check unavailable</small>':''}
+        <div class="metadata">${activity && j.branch ? esc(j.branch)+' · ':''}${j.commit?'<code>'+esc(j.commit.slice(0,8))+'</code> · ':''}${fmt.format(j.created*1000)} · ${j.trigger==='daily'?'Scheduled':'Manual'}${j.typescriptFix?' · <span title="'+esc(j.typescriptFix)+'">TypeScript fix applied</span>':''}${inProgress(j)?' · <span data-since="'+j.created+'">'+elapsed(j.created)+'</span>':''}</div>
       </div><div class="files">${files}</div></div>
       ${inProgress(j)?`<div class="liveTransfer">
         <span class="pixelPC" aria-hidden="true"><i></i></span>
@@ -138,7 +286,9 @@ async function load() {
   $('refresh').classList.add('spin')
   try {
     const state=await request('/api/state')
-    ;({repos,jobs,token}=state)
+    ;({repos,jobs,token,checks={}}=state)
+    emailButton(state.emailEnabled)
+    phoneButton(state.phoneEnabled)
     $('time').textContent=state.scheduled?'Daily at 02:00':'Schedule inactive'
     $('schedule').title='Local time · '+(state.scheduled?'Active':'Inactive')
     $('schedule').classList.toggle('on',state.scheduled)
@@ -149,6 +299,7 @@ async function load() {
       view(true)
       fail(new Error('No repositories configured. Add trusted sibling Git folder names to repos.json and restart the dashboard.'))
     }
+    phoneLink()
   } catch(e){ fail(e) }
   finally { $('refresh').classList.remove('spin') }
 }
@@ -166,7 +317,14 @@ async function poll() {
       if(el.textContent!==label) el.textContent=label
     })
     if(!token) return await load()
-    const next=await request('/api/jobs')
+    const {jobs:next,checks:reports,emailEnabled,phoneEnabled}=await request('/api/activity')
+    if(!$('emailSetup').disabled) emailButton(emailEnabled)
+    if(!phoneBusy && !$('phone').open) phoneButton(phoneEnabled)
+    if(JSON.stringify(reports)!==JSON.stringify(checks)){
+      checks=reports
+      sidebar()
+      renderComparison()
+    }
     const changed=!sameBuilds(next,jobs)
     jobs=next
     if(changed) render()
@@ -185,6 +343,34 @@ async function poll() {
 $('repos').onclick=e=>{
   const id=e.target.closest('button')?.dataset.id
   if(id) choose(repos.find(r=>r.id===id))
+}
+$('emailSetup').onclick=async()=>{
+  $('emailSetup').disabled=true
+  $('emailLabel').textContent='Check your desktop'
+  $('error').hidden=true
+  try {
+    const result=await request('/api/setup-email',{method:'POST',headers:{'X-RepoPack':token}})
+    if(result.saved) emailButton(true)
+    notify(result.saved?'Gmail verified · email alerts on':'Email settings unchanged')
+  } catch(e){fail(e)}
+  finally {
+    $('emailSetup').disabled=false
+    emailButton($('emailSetup').classList.contains('enabled'))
+  }
+}
+$('checkNow').onclick=async()=>{
+  const id=selected.id
+  checking.add(id)
+  checkButton()
+  $('error').hidden=true
+  try {
+    const report=await request('/api/check-packages',{method:'POST',headers:{'Content-Type':'application/json','X-RepoPack':token},
+      body:JSON.stringify({repo:id})})
+    checks[id]=report
+    sidebar()
+    if(selected.id===id) renderComparison()
+  } catch(e){fail(e)}
+  finally {checking.delete(id);checkButton()}
 }
 $('build').onclick=async()=>{
   pending=true

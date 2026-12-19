@@ -4,11 +4,23 @@
 
 [Download the full-resolution video (MP4, 30 seconds)](https://raw.githubusercontent.com/yeonatanRosental/deploymakerwindows/main/docs/media/walkthrough.mp4) · The demo uses fictional repositories and simulated build progress.
 
-[![RepoPack desktop dashboard showing the latest dev branch, Windows x64 packages and two separate RAR downloads](docs/media/dashboard.png)](docs/media/dashboard.png)
+[![RepoPack desktop dashboard with three package differences, phone alerts enabled and separate Code and Modules downloads](docs/media/dashboard.png)](docs/media/dashboard.png)
 
-Build Windows x64 dependency bundles from a Linux machine. RepoPack is a local desktop dashboard and command-line tool that exports a Git snapshot and its Windows `node_modules` into separate RAR files. A systemd timer can check the `dev` branch of each selected repository every night.
+Build Windows x64 dependency bundles from Linux. RepoPack exports a Git snapshot and its Windows `node_modules` into separate RAR files. It can check `dev` against each project's main branch at 02:00 and send a phone alert when package declarations differ.
 
-[Quick start](#quick-start) · [Build and download](#build-and-download) · [Build history](#build-history)
+[Quick start](#quick-start) · [Phone alerts](#phone-alerts) · [Package comparison](#package-comparison) · [Build and download](#build-and-download) · [Build history](#build-history)
+
+## Phone alerts
+
+[![RepoPack pairing panel with a hidden QR code beside a simulated 02:00 ntfy notification on a phone](docs/media/phone-alerts.png)](docs/media/phone-alerts.png)
+
+The phone screen is a simulation. Open your own dashboard to generate the pairing code. **Keep your topic and QR code private.** Anyone who knows the topic can read or publish messages there. RepoPack sends a generic message to `ntfy.sh` and keeps repository names, package versions and branch details out of the notification.
+
+1. After [setup](#quick-start), install [ntfy for Android](https://play.google.com/store/apps/details?id=io.heckel.ntfy) or [ntfy for iPhone](https://apps.apple.com/app/ntfy/id1625396347) and allow notifications.
+2. On the computer running RepoPack, open [Phone alerts](http://127.0.0.1:8791/#phone-alerts) and choose your phone type. On Android, scan the QR code to subscribe. On iPhone, copy the topic from the QR code or the displayed text, tap **+** in ntfy, and paste it into the topic field. Both use the default `ntfy.sh` server.
+3. Click **Send test**. When the notification arrives, click **Enable alerts**. To retire the topic, click **Turn off & forget** and remove the subscription from your phone.
+
+The desktop uses `qrencode` to generate QR codes locally. If it is unavailable, enter the topic manually. See the [ntfy phone guide](https://docs.ntfy.sh/subscribe/phone/) for subscription options.
 
 ## Quick start
 
@@ -40,6 +52,30 @@ Open [RepoPack on this computer](http://127.0.0.1:8791/). The server binds to lo
 
 Setup downloads a pinned Windows Node.js 24.24.0 distribution and verifies its checksum. It uses an installed `rar` executable if available, otherwise it downloads a checksum-verified RAR 7.23 trial. See `.tools/rar/license.txt` for trial and licensing terms. The runtime, npm cache and RAR executable stay on the build host.
 
+## Package comparison
+
+[![Sample comparison with a new backend dependency, a changed frontend version and a removed shared dependency](docs/media/packages.png)](docs/media/packages.png)
+
+Click **Check now** to fetch both branches over HTTPS without building archives. Expand **view packages** to compare each dependency by file and section. **Absent** means that declaration is missing on one branch. **Outside dev install** identifies a manifest outside the selected installation folders.
+
+RepoPack also checks on every **Latest dev** build and scheduled run, even when both RARs can be reused. Checks include development, optional, peer and bundled dependencies, peer metadata and overrides. They ignore folders named `E2E` at any depth. Script, lockfile and project version changes alone do not trigger alerts.
+
+The default comparison is `main` against `dev`. To use a different main branch for one repository, create a local `branches.json` alongside `repos.json` and restart the dashboard.
+
+```json
+{"ExampleApp": "release/stable"}
+```
+
+Remote builds still use `dev`. An unavailable comparison branch shows **Check unavailable** and lets the build continue. Local and offline builds leave the comparison unchanged.
+
+Each enabled channel sends once per repository for a new set of differences. Matching branches reset the alert. Failed deliveries retry on the next check if the differences persist. **Sent to ntfy** means the service accepted the message. Phone delivery depends on connectivity and notification settings.
+
+### Desktop and email alerts
+
+Install `notify-send` for desktop notifications. For optional detailed email alerts, install `zenity` and `secret-tool` and use a desktop keyring. Click **Set up email** to enter the recipient, Gmail sender and [Google app password](https://support.google.com/accounts/answer/185833). The desktop dialog verifies the login over TLS and stores the app password in the keyring. Email includes the repository, branches, changed packages and versions. Choose a recipient who is allowed to see those details.
+
+Local settings, delivery records and topics stay in ignored files. Keep `repos.json`, `branches.json`, `typescript-fixes.json`, `out/`, `.tools/` and `.work/` out of commits and screenshots.
+
 ## Build and download
 
 ![The user toggles Windows dependencies, starts a build, watches npm progress, and finds the Code and Modules downloads](docs/media/build.gif)
@@ -53,10 +89,29 @@ The source archive excludes `.git`, `dist`, `node_modules`, build output, local 
 
 The Windows build runs `npm install --include=dev` followed by `npm ci --include=dev` in disposable copies of applicable shared, backend, frontend and root packages. It includes optional dependencies and uses `--install-links` for portable copies. npm workspaces install at the root. Shared libraries are built before their consumers. The tool checks package resolution, Windows command shims, supported native modules and the RAR contents. Large packages with many small files can take several minutes under Wine.
 
+### Optional TypeScript fixes
+
+For a project that needs a known correction in its Windows export, add literal substitutions to a local `typescript-fixes.json`. The tool edits only the temporary copy. For example, this rule handles a possibly missing label in a fictional app.
+
+```json
+{
+  "ExampleApp": [
+    {
+      "file": "Frontend/src/label.ts",
+      "find": "const label: string = item.label;",
+      "replace": "const label: string = item.label ?? '';"
+    }
+  ]
+}
+```
+
+Each rule runs only if the source text occurs exactly once and the replacement is absent. Paths must point to TypeScript files or `tsconfig*.json` within the export. The build log lists changed files, and corrected source archives end in `-ts-fixed-code.rar`. No rules are enabled by default.
+
 ### Terminal commands
 
 ```bash
 ./pack ExampleApp
+./pack --all --check-packages
 ./pack --code-only ExampleApp
 ./pack --modules-only ExampleApp
 ./pack --local ExampleApp
@@ -85,7 +140,8 @@ systemctl --user list-timers windowspack.timer
 
 The timer uses local time. Leave the machine awake, online and signed in with its keyring unlocked for on-time fetches. The persistent timer catches up after a missed run. Check logs with `journalctl --user -u windowspack.service`. To pause the schedule, run `systemctl --user disable --now windowspack.timer`.
 
-- A daily job skips an unchanged dev commit if both previous archives are present at their recorded sizes.
+- Scheduled comparisons start together. The supplied service limits npm and archive work to three projects at a time.
+- A daily job skips packaging when the dev commit and export rules are unchanged and both previous archives are present at their recorded sizes.
 - A new commit with unchanged package declarations reuses the verified Windows dependency RAR. Changes to dependency names, ranges, development dependencies or install settings trigger a fresh install. A lockfile-only edit does not trigger one. Manual builds can always refresh source.
 - If a shared library's source changes while its dependency bundle is reused, rebuild and refresh the installed local copies after extraction. Check the build log for the command for supported `sharedFiles` projects.
 - Build data stays under `out/`. The dashboard displays the most recent 40 jobs per repository plus active jobs. Retain original RARs while newer builds reference them. Monitor disk space.
@@ -93,7 +149,7 @@ The timer uses local time. Leave the machine awake, online and signed in with it
 ## Checks
 
 ```bash
-python3 -m unittest -v test_pack
+python3 -m unittest -v
 python3 verify.py ExampleApp
 ```
 

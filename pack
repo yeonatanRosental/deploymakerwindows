@@ -4,7 +4,9 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import os
 import sys
-from packer import Job, REPOS, applications, components
+from threading import BoundedSemaphore
+from packer import Job, REPOS, applications, components, check_packages
+from package_checks import summary
 from runtime import Windows, rar_program
 
 
@@ -18,6 +20,8 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--code-only", action="store_true")
     mode.add_argument("--modules-only", action="store_true")
+    mode.add_argument("--check-packages", action="store_true",
+                      help="compare dev with each app's main branch without building archives")
     parser.add_argument("--local", action="store_true", help="use working tree instead of fresh dev branch")
     parser.add_argument("--offline", action="store_true", help="use local source and the Windows npm cache")
     parser.add_argument("--daily", action="store_true", help="label builds as scheduled")
@@ -44,11 +48,22 @@ def main():
             parser.error(f"Select a configured app from --list. Unknown app {name}")
         if repo not in repos:
             repos.append(repo)
+    if args.check_packages:
+        if args.local or args.offline:
+            parser.error("--check-packages requires HTTPS access to both branches")
+        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+            reports = list(pool.map(check_packages, repos))
+        for repo, report in zip(repos, reports):
+            print(f"[{repo.name}] {summary(report)}")
+        return int(any(report["status"] == "unavailable" for report in reports))
     mode = "code" if args.code_only else "modules" if args.modules_only else "both"
     source = "local" if args.local or args.offline else "latest"
     jobs = [Job(r, source, mode, "daily" if args.daily else "manual", args.offline) for r in repos]
-    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        results = list(pool.map(lambda job: job.run(), jobs))
+    # Scheduled comparisons can start together while npm and RAR work remains limited.
+    slots = BoundedSemaphore(args.jobs)
+    workers = max(len(jobs), 1) if args.daily else args.jobs
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(lambda job: job.run(slots), jobs))
     return int(not all(results))
 
 

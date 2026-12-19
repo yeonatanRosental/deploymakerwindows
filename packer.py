@@ -12,8 +12,11 @@ import os
 import shutil
 import subprocess
 import tempfile
+from contextlib import nullcontext
 from pathlib import Path
 
+import package_checks
+import typescript_fixes
 from runtime import DRIVE, HOME, Windows, rar_program
 
 REPOS = HOME.parent
@@ -42,9 +45,13 @@ SKIP_SUFFIX = {".rar", ".zip", ".7z", ".tar", ".tgz", ".gz", ".log", ".pyc", ".t
 def components(repo):
     dirs = {p.name.lower(): p.name for p in repo.iterdir() if p.is_dir() and not p.is_symlink()
             and (p / "package.json").is_file()}
+    root = repo / "package.json"
+    return package_targets(dirs, json.loads(root.read_bytes()) if root.is_file() else None)
+
+
+def package_targets(dirs, pkg):
     targets = [dirs[k] for k in ("sharedfiles", "shared", "backend", "frontend") if k in dirs]
-    if (repo / "package.json").is_file():
-        pkg = json.loads((repo / "package.json").read_bytes())
+    if pkg is not None:
         if pkg.get("workspaces"):
             return ["."]
         if not targets or pkg.get("dependencies") or pkg.get("devDependencies"):
@@ -68,7 +75,7 @@ def applications():
             and (REPOS / name / ".git").exists()]
 
 
-def fetch(repo):
+def fetch(repo, branch="dev"):
     url = remote(repo)
     # Let Git use the signed-in user's credential helper. Never prompt a background job.
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
@@ -80,12 +87,11 @@ def fetch(repo):
 
     def network(*args):
         proc = subprocess.run(["git", "-C", repo, *git_options, *args],
-                              env=env, capture_output=True, text=True, timeout=180)
+                              env=env, capture_output=True, text=True, timeout=180 if branch == "dev" else 45)
         if proc.returncode:
             raise RuntimeError("HTTPS fetch failed. Check your Git credentials and network. "
                                "No cached build was substituted.")
         return proc.stdout
-    branch = "dev"
     dest = "refs/remotes/origin/" + branch
     network("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
             url, "refs/heads/" + branch + ":" + dest)
@@ -127,6 +133,46 @@ def excluded(path):
 
 def git(repo, *args):
     return subprocess.check_output(["git", "-C", repo, *args])
+
+
+def manifests(repo, commit):
+    packages = {}
+    for entry in git(repo, "ls-tree", "-rz", commit).split(b"\0"):
+        if not entry:
+            continue
+        info, path = entry.split(b"\t", 1)
+        if path.split(b"/")[-1] != b"package.json":
+            continue
+        path = path.decode("utf-8")
+        if excluded(Path(path)) or "e2e" in path.casefold().split("/")[:-1]:
+            continue
+        mode, _, oid = info.split()
+        if mode not in (b"100644", b"100755"):
+            raise ValueError("Unsupported package.json file type")
+        packages[path] = json.loads(git(repo, "cat-file", "blob", oid.decode()))
+    return packages
+
+
+def check_packages(repo, dev=None):
+    """Read both remote snapshots even on a day when the dev archives can be reused."""
+    reason = "Could not fetch dev over HTTPS."
+    try:
+        if dev is None:
+            _, dev = fetch(repo)
+        branch = package_checks.main_branch(repo.name)
+        reason = f"Could not fetch {branch} over HTTPS."
+        _, main = fetch(repo, branch)
+        reason = "Could not read all package.json files."
+        before, after = manifests(repo, main), manifests(repo, dev)
+        changes = package_checks.differences(before, after)
+        dirs = {Path(f).parent.name.lower(): Path(f).parent.name for f in after if len(Path(f).parts) == 2}
+        targets = package_targets(dirs, after.get("package.json"))
+        installed = {str(Path(directory) / "package.json") for directory in targets}
+        report = dict(status="different" if changes else "match", main=main, dev=dev, changes=changes,
+                      extra=sorted({item["file"] for item in changes} - installed))
+    except (OSError, RuntimeError, ValueError, TypeError, subprocess.SubprocessError):
+        report = dict(status="unavailable", reason=reason)
+    return package_checks.save(OUT, repo.name, report)
 
 
 def snapshot(repo, destination, targets):
@@ -245,8 +291,11 @@ def reusable_modules(repo, source, key):
     return None
 
 
-def reusable_build(repo, commit):
+def reusable_build(repo, commit, rules=None):
     """Return only the last successful remote dev pair if both files still exist."""
+    if rules is None:
+        rules = typescript_fixes.load(HOME / "typescript-fixes.json", repo)
+    revision = typescript_fixes.revision(rules)
     for folder in sorted(OUT.glob("*/job.json"), reverse=True):
         try:
             job = json.loads(folder.read_bytes())
@@ -254,6 +303,7 @@ def reusable_build(repo, commit):
                     or job.get("mode") != "both" or job.get("status") != "ready"):
                 continue
             if (job.get("commit") != commit or job["id"] != folder.parent.name
+                    or job.get("typescriptRevision", 0) != revision
                     or folder.parent.is_symlink() or len(job["files"]) != 2
                     or {f["kind"] for f in job["files"]} != {"code", "modules"}):
                 return None
@@ -288,6 +338,8 @@ class Job:
 
     def publish(self, rar, folder, roots, kind):
         suffix = "code" if kind == "code" else "node_modules-win-x64"
+        if kind == "code" and self.data.get("typescriptFix"):
+            suffix = "ts-fixed-code"
         name = f"{self.repo.name}-{self.data['branch'].replace('/', '-')}-{self.data['commit'][:8]}-{suffix}.rar"
         work = self.directory / ("." + name)
         self.update(f"Packing and testing {suffix}.rar")
@@ -296,9 +348,9 @@ class Job:
         self.data["files"].append(dict(kind=kind, name=name, size=path.stat().st_size))
         self.update(f"Verified {name}")
 
-    def run(self):
+    def run(self, slots=None):
         try:
-            self._build()
+            self._build(slots)
             if self.data["status"] != "unchanged":
                 self.update("Complete", status="ready", ended=int(time.time()))
             return True
@@ -307,23 +359,41 @@ class Job:
             self.update(reason, status="failed", ended=int(time.time()))
             return False
 
-    def _build(self):
+    def _build(self, slots=None):
         repo = self.repo
         self.update("Fetching over HTTPS" if self.data["source"] == "latest" else "Reading checkout",
                     status="running", pid=os.getpid())
         if self.data["source"] == "latest":
-            branch, commit = fetch(repo)
+            try:
+                branch, commit = fetch(repo)
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+                package_checks.save(OUT, repo.name, dict(status="unavailable", reason="Could not fetch dev over HTTPS."))
+                raise
+            report = check_packages(repo, commit)
+            self.update(package_checks.summary(report), packageStatus=report["status"],
+                        packageChanges=len(report.get("changes", [])), mainCommit=report.get("main"),
+                        mainBranch=report["mainBranch"])
         else:
             branch = "local"
             commit = git(repo, "rev-parse", "HEAD").decode().strip()
         self.update(f"{branch} · {commit[:8]}", branch=branch, commit=commit)
+        if self.data["mode"] != "modules":
+            self.rules = typescript_fixes.load(HOME / "typescript-fixes.json", repo.name)
         if self.data["trigger"] == "daily" and self.data["mode"] == "both" and branch == "dev":
-            previous = reusable_build(self.data["repo"], commit)
+            previous = reusable_build(self.data["repo"], commit, self.rules)
             if previous:
                 self.update("No changes on dev. Reusing the last verified RARs.", status="unchanged",
                             reused=previous["id"], files=previous["files"], ended=int(time.time()),
-                            moduleBuild=previous.get("moduleBuild"), moduleCommit=previous.get("moduleCommit"), targets=previous.get("targets", []))
+                            typescriptRevision=previous.get("typescriptRevision", 0),
+                            typescriptFix=previous.get("typescriptFix"),
+                            moduleBuild=previous.get("moduleBuild"), moduleCommit=previous.get("moduleCommit"),
+                            targets=previous.get("targets", []))
                 return
+        with slots or nullcontext():
+            self._package(branch, commit)
+
+    def _package(self, branch, commit):
+        repo = self.repo
         rar = rar_program()
         scratch = HOME / ".work"
         scratch.mkdir(exist_ok=True)
@@ -335,6 +405,11 @@ class Job:
                 export_commit(repo, commit, code)
             targets = components(code)
             if self.data["mode"] != "modules":
+                self.data["typescriptRevision"] = typescript_fixes.revision(self.rules)
+                changed = typescript_fixes.apply_to_export(code, self.rules)
+                if changed:
+                    files = ", ".join(changed)
+                    self.update(f"Applied TypeScript fixes to exported files: {files}", typescriptFix=files)
                 self.publish(rar, code.parent, [repo.name], "code")
             if self.data["mode"] == "code":
                 return

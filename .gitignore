@@ -1,5 +1,11 @@
 # Machine-specific configuration and generated state
 /repos.json
+/branches.json
+/typescript-fixes.json
+email.json
+phone.json
+package-checks/
+*.lock.tmp
 /.tools/
 /.work/
 /out/

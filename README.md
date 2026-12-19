@@ -8,19 +8,55 @@
 
 Build Windows x64 dependency bundles from Linux. RepoPack exports a Git snapshot and its Windows `node_modules` into separate RAR files. It can check `dev` against each project's main branch at 02:00 and send a phone alert when package declarations differ.
 
-[Quick start](#quick-start) · [Phone alerts](#phone-alerts) · [Package comparison](#package-comparison) · [Build and download](#build-and-download) · [Build history](#build-history)
+[Quick start](#quick-start) · [Phone commands](#phone-commands) · [Phone alerts](#phone-alerts) · [Package comparison](#package-comparison) · [Build and download](#build-and-download) · [Build history](#build-history)
+
+## Phone commands
+
+[![Animated demo of checking packages, choosing PixelDesk in Hebrew, requesting both RARs and receiving a completion message](docs/media/phone-commands.webp)](docs/media/phone-commands.webp)
+
+The demo uses fictional projects and simulated ntfy screens. View individual frames for the [package report](docs/media/phone-status.png), [system menu](docs/media/phone-menu.png), [archive choices](docs/media/phone-archives.png), [queued build](docs/media/phone-queue.png) and [finished build](docs/media/phone-ready.png).
+
+After [pairing your phone](#phone-alerts) and [starting the listener](#start-the-phone-listener), send a message in your paired ntfy topic. Send each command or number as a separate message.
+
+| Message | What happens |
+| --- | --- |
+| **סטטוס** | Compares the latest package declarations against each project's main branch. The Hebrew reply counts matches, differences and unavailable checks, with additions, removals and changes by system number. |
+| **תבנה** | Opens the project menu. Reply with the system number, then **1** for Windows `node_modules`, **2** for source code or **3** for both. |
+| **ביטול** | Closes a pending menu. A build already in the queue continues. |
+
+For example, send **תבנה**, then **2**, then **3** to build both RARs for the second project. Each choice expires after five minutes. The last number queues a **Latest dev** build with the dashboard's usual reuse rules. RepoPack sends a queue confirmation and a completion or failure message. Download the files from the **Phone** row in **All builds** on the PC.
+
+The standalone **סטטוס** check leaves builds, saved dashboard reports and alert history alone. It has a 10-second cooldown. Numbered replies can follow each other immediately. The listener ignores messages older than 90 seconds on reconnect.
 
 ## Phone alerts
 
 [![RepoPack pairing panel with a hidden QR code beside a simulated 02:00 ntfy notification on a phone](docs/media/phone-alerts.png)](docs/media/phone-alerts.png)
 
-The phone screen is a simulation. Open your own dashboard to generate the pairing code. **Keep your topic and QR code private.** Anyone who knows the topic can read or publish messages there. RepoPack sends a generic message to `ntfy.sh` and keeps repository names, package versions and branch details out of the notification.
+The phone screen is a simulation. Open your own dashboard to generate the pairing code. **Keep your topic and QR code private.** Anyone who knows the topic can read or publish messages there. With the optional listener running and alerts enabled, they can also request builds that run npm scripts on the host. Use trusted projects and choose aliases you are comfortable sending to `ntfy.sh`. Archives, logs and package versions stay on the PC.
 
 1. After [setup](#quick-start), install [ntfy for Android](https://play.google.com/store/apps/details?id=io.heckel.ntfy) or [ntfy for iPhone](https://apps.apple.com/app/ntfy/id1625396347) and allow notifications.
 2. On the computer running RepoPack, open [Phone alerts](http://127.0.0.1:8791/#phone-alerts) and choose your phone type. On Android, scan the QR code to subscribe. On iPhone, copy the topic from the QR code or the displayed text, tap **+** in ntfy, and paste it into the topic field. Both use the default `ntfy.sh` server.
 3. Click **Send test**. When the notification arrives, click **Enable alerts**. To retire the topic, click **Turn off & forget** and remove the subscription from your phone.
 
 The desktop uses `qrencode` to generate QR codes locally. If it is unavailable, enter the topic manually. See the [ntfy phone guide](https://docs.ntfy.sh/subscribe/phone/) for subscription options.
+
+### Start the phone listener
+
+Automatic alerts work without the listener. To accept commands, keep the dashboard running and start the listener from a second terminal in the same checkout.
+
+```bash
+python3 phone_status.py
+```
+
+Leave the host awake, online and signed in with its Git credentials available. You can close the browser. For automatic startup, use the [user services](#optional-daily-builds-at-0200) below.
+
+The menu follows `repos.json` in order. By default, only numbered labels such as **מערכת 1** appear on the phone. The **Phone alerts** panel maps these numbers to local folders. For optional custom labels, create an ignored `phone-aliases.json` alongside `repos.json`. Use distinct labels of up to 24 characters.
+
+```json
+{"LumaNotes": "לומה", "PixelDesk": "פיקסל"}
+```
+
+You can then send **תבנה פיקסל** to skip to the archive choices. Restart the dashboard and listener after changing either configuration file.
 
 ## Quick start
 
@@ -40,7 +76,7 @@ Edit `repos.json` to list the folder names of your local Git checkouts. For inst
 ["ExampleApp"]
 ```
 
-Only listed siblings are eligible. The file stays out of Git. Leave credentials out of it. Restart the dashboard after changing the list.
+Only listed siblings are eligible. The file stays out of Git. Leave credentials out of it. Restart the dashboard and any running listener after changing the list.
 
 ```bash
 ./pack --list
@@ -74,7 +110,7 @@ Each enabled channel sends once per repository for a new set of differences. Mat
 
 Install `notify-send` for desktop notifications. For optional detailed email alerts, install `zenity` and `secret-tool` and use a desktop keyring. Click **Set up email** to enter the recipient, Gmail sender and [Google app password](https://support.google.com/accounts/answer/185833). The desktop dialog verifies the login over TLS and stores the app password in the keyring. Email includes the repository, branches, changed packages and versions. Choose a recipient who is allowed to see those details.
 
-Local settings, delivery records and topics stay in ignored files. Keep `repos.json`, `branches.json`, `typescript-fixes.json`, `out/`, `.tools/` and `.work/` out of commits and screenshots.
+Local settings, delivery records and topics stay in ignored files. Keep `repos.json`, `phone-aliases.json`, `branches.json`, `typescript-fixes.json`, `out/`, `.tools/` and `.work/` out of commits and screenshots.
 
 ## Build and download
 
@@ -123,7 +159,7 @@ Offline mode uses the local checkout and an existing Windows npm cache. A missin
 
 ## Optional daily builds at 02:00
 
-The user services assume a checkout at `~/deploymakerwindows`. If you cloned elsewhere, set `WorkingDirectory` in both installed service files to the absolute checkout path before enabling them. Stop any manually started dashboard first.
+The user services assume a checkout at `~/deploymakerwindows`. If you cloned elsewhere, set `WorkingDirectory` in each installed service file to the absolute checkout path before enabling it. Stop any manually started dashboard or listener first.
 
 ```bash
 mkdir -p ~/.config/systemd/user
@@ -137,6 +173,8 @@ systemctl --user daemon-reload
 systemctl --user enable --now windowspack-web.service windowspack.timer
 systemctl --user list-timers windowspack.timer
 ```
+
+To also accept phone commands at sign-in, run `systemctl --user enable --now windowspack-phone.service`. To stop commands while keeping automatic alerts, run `systemctl --user disable --now windowspack-phone.service`.
 
 The timer uses local time. Leave the machine awake, online and signed in with its keyring unlocked for on-time fetches. The persistent timer catches up after a missed run. Check logs with `journalctl --user -u windowspack.service`. To pause the schedule, run `systemctl --user disable --now windowspack.timer`.
 

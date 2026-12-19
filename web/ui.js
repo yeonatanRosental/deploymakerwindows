@@ -265,7 +265,7 @@ function render() {
         <div class="rowtitle"><strong>${esc(activity?name:(j.branch || selected.branch))}</strong>
         <span class="status ${j.status}">${icon(symbol)}${status}</span></div>
         ${j.packageChanges?`<small class="jobWarning">⚠ ${esc(j.mainBranch || 'main')} vs dev · ${Number(j.packageChanges)} package ${j.packageChanges===1?'difference':'differences'}</small>`:j.packageStatus==='unavailable'?'<small class="jobWarning">Package check unavailable</small>':''}
-        <div class="metadata">${activity && j.branch ? esc(j.branch)+' · ':''}${j.commit?'<code>'+esc(j.commit.slice(0,8))+'</code> · ':''}${fmt.format(j.created*1000)} · ${j.trigger==='daily'?'Scheduled':'Manual'}${j.typescriptFix?' · <span title="'+esc(j.typescriptFix)+'">TypeScript fix applied</span>':''}${inProgress(j)?' · <span data-since="'+j.created+'">'+elapsed(j.created)+'</span>':''}</div>
+        <div class="metadata">${activity && j.branch ? esc(j.branch)+' · ':''}${j.commit?'<code>'+esc(j.commit.slice(0,8))+'</code> · ':''}${fmt.format(j.created*1000)} · ${j.trigger==='daily'?'Scheduled':j.trigger==='phone'?'Phone':'Manual'}${j.typescriptFix?' · <span title="'+esc(j.typescriptFix)+'">TypeScript fix applied</span>':''}${inProgress(j)?' · <span data-since="'+j.created+'">'+elapsed(j.created)+'</span>':''}</div>
       </div><div class="files">${files}</div></div>
       ${inProgress(j)?`<div class="liveTransfer">
         <span class="pixelPC" aria-hidden="true"><i></i></span>
@@ -287,6 +287,17 @@ async function load() {
   try {
     const state=await request('/api/state')
     ;({repos,jobs,token,checks={}}=state)
+    $('phoneProjects').replaceChildren(...(state.phoneProjects||[]).map(([name,alias])=>{
+      const item=document.createElement('li')
+      const label=document.createElement('bdi')
+      label.lang='he'
+      label.dir='auto'
+      label.textContent=alias
+      const repo=document.createElement('small')
+      repo.textContent=name
+      item.append(label,repo)
+      return item
+    }))
     emailButton(state.emailEnabled)
     phoneButton(state.phoneEnabled)
     $('time').textContent=state.scheduled?'Daily at 02:00':'Schedule inactive'

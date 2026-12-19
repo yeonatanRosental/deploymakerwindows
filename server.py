@@ -16,12 +16,14 @@ from urllib.parse import quote, urlsplit
 import package_checks
 import mail_alerts
 import phone_alerts
+import phone_menu
 from packer import APP_NAMES, HOME, OUT, REPOS, Job, applications, archive_path, check_packages, components, git, remote
 
 PORT = 8791
 HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 TOKEN = secrets.token_urlsafe(24)
 JOBS = ThreadPoolExecutor(max_workers=2)
+PHONE_RESULTS = ThreadPoolExecutor(max_workers=1, thread_name_prefix="phone-result")
 LOCK = threading.Lock()
 CHECKING = set()
 EMAIL_SETUP = threading.Lock()
@@ -170,6 +172,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(asset.read_bytes(), mime=mime if mime.startswith("image/") else mime + "; charset=utf-8")
         if route == "/api/state":
             return self.reply(dict(repos=[repository_info(r) for r in applications()],
+                                   phoneProjects=list(phone_menu.SYSTEMS.items()),
                                    **activity(), scheduled=timer_active(), token=TOKEN))
         if route == "/api/activity":
             return self.reply(activity())
@@ -251,6 +254,10 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
         except (KeyError, ValueError, TypeError):
             return self.reply({"error": "Choose a repository and at least one archive."}, 400)
+        phone_key = body.get("phoneKey")
+        if "phoneKey" in body and (source != "latest" or repo.name not in phone_menu.SYSTEMS
+                                   or not phone_menu.paired_topic(OUT, phone_key)):
+            return self.reply({"error": "Phone build unavailable."}, 403)
         with LOCK:
             running = [j for j in history() if j["status"] in ("queued", "running")]
             for j in running:
@@ -258,8 +265,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply({"error": "This build is already in progress."}, 409)
             if len(running) >= 16:
                 return self.reply({"error": "Queue is full. Try again after a build finishes."}, 429)
-            job = Job(repo, source, mode, "web")
-            JOBS.submit(job.run)
+            job = Job(repo, source, mode, "phone" if phone_key else "web")
+            build = JOBS.submit(job.run)
+            if phone_key:
+                build.add_done_callback(lambda _: PHONE_RESULTS.submit(
+                    phone_menu.completed, OUT, phone_key, job.data))
             return self.reply(dict(id=job.id), 202)
 
 

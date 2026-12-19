@@ -75,7 +75,7 @@ def applications():
             and (REPOS / name / ".git").exists()]
 
 
-def fetch(repo, branch="dev"):
+def fetch(repo, branch="dev", *, timeout=None):
     url = remote(repo)
     # Let Git use the signed-in user's credential helper. Never prompt a background job.
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
@@ -87,7 +87,8 @@ def fetch(repo, branch="dev"):
 
     def network(*args):
         proc = subprocess.run(["git", "-C", repo, *git_options, *args],
-                              env=env, capture_output=True, text=True, timeout=180 if branch == "dev" else 45)
+                              env=env, capture_output=True, text=True,
+                              timeout=timeout or (180 if branch == "dev" else 45))
         if proc.returncode:
             raise RuntimeError("HTTPS fetch failed. Check your Git credentials and network. "
                                "No cached build was substituted.")
@@ -153,15 +154,16 @@ def manifests(repo, commit):
     return packages
 
 
-def check_packages(repo, dev=None):
-    """Read both remote snapshots even on a day when the dev archives can be reused."""
+def compare_packages(repo, dev=None, *, fetcher=None):
+    """Compare pinned snapshots without creating builds, saving state or sending alerts."""
+    fetcher = fetcher or fetch
     reason = "Could not fetch dev over HTTPS."
     try:
         if dev is None:
-            _, dev = fetch(repo)
+            _, dev = fetcher(repo)
         branch = package_checks.main_branch(repo.name)
         reason = f"Could not fetch {branch} over HTTPS."
-        _, main = fetch(repo, branch)
+        _, main = fetcher(repo, branch)
         reason = "Could not read all package.json files."
         before, after = manifests(repo, main), manifests(repo, dev)
         changes = package_checks.differences(before, after)
@@ -172,7 +174,12 @@ def check_packages(repo, dev=None):
                       extra=sorted({item["file"] for item in changes} - installed))
     except (OSError, RuntimeError, ValueError, TypeError, subprocess.SubprocessError):
         report = dict(status="unavailable", reason=reason)
-    return package_checks.save(OUT, repo.name, report)
+    return report
+
+
+def check_packages(repo, dev=None):
+    """Save the dashboard comparison and notify on newly detected differences."""
+    return package_checks.save(OUT, repo.name, compare_packages(repo, dev))
 
 
 def snapshot(repo, destination, targets):

@@ -1,9 +1,12 @@
 # Machine-specific configuration and generated state
 /repos.json
+/phone-aliases.json
 /branches.json
 /typescript-fixes.json
 email.json
 phone.json
+phone-status.json
+phone-status.lock
 package-checks/
 *.lock.tmp
 /.tools/

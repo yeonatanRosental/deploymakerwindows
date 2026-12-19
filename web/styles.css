@@ -235,6 +235,12 @@ pre{margin-top:10px;padding:12px;max-height:300px;overflow:auto;word-break:break
 .phoneGrid label{font:700 .8rem var(--mono);color:var(--pink)}
 .topicLine{margin-top:5px}
 #phoneTopic{background:#07051a;min-width:0;flex:1;color:var(--lime);border:1px inset #827397;font:.79rem var(--mono);padding:7px}
+.phoneStatus{font-size:.9rem;line-height:1.55}
+.phoneStatus bdi{color:var(--lime);font-weight:700;font-size:1.05rem}
+#phoneProjects{display:flex;flex-wrap:wrap;gap:6px 10px;justify-content:space-around;margin:6px 0 8px;padding:6px 8px;background:#100c24;list-style-position:inside;text-align:center;overflow-wrap:anywhere}
+#phoneProjects li{min-width:0;max-width:100%}
+#phoneProjects small{display:block;color:#e0d6ef;font:.75rem/1.5 var(--mono)}
+#phoneProjects li::marker,.phoneStatus strong{color:var(--blue);font-weight:700}
 .phoneNote{font-size:.84rem;line-height:1.45;color:#e0d6ef;border:1px dashed #827397;padding:8px 10px}
 #phoneFeedback{min-height:38px;padding:9px 0;font:.83rem/1.4 var(--mono);color:var(--lime)}
 #phoneFeedback.problem{color:#ffb3ba}

@@ -1,0 +1,16 @@
+[Unit]
+Description=RepoPack phone package checks and build requests
+Wants=windowspack-web.service
+After=network-online.target windowspack-web.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/deploymakerwindows
+ExecStart=/usr/bin/python3 ./phone_status.py
+Environment=GIT_TERMINAL_PROMPT=0
+UMask=0077
+Restart=on-failure
+RestartSec=10s
+
+[Install]
+WantedBy=default.target

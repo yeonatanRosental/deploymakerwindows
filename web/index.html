@@ -180,7 +180,13 @@
         </div>
       </div>
     </div>
-    <p class="phoneNote">Keep this topic private. Anyone who knows it can read and send messages. RepoPack sends a generic alert and keeps repo names and package details on this PC.</p>
+    <div class="phoneStatus">
+      With the optional listener running, send <bdi dir="rtl" lang="he">סטטוס</bdi> to check packages or <bdi dir="rtl" lang="he">תבנה</bdi> to build from the latest dev.
+      <ol id="phoneProjects" aria-label="System numbers for phone checks and builds"></ol>
+      Reply with a system number, then <strong>1</strong> for modules, <strong>2</strong> for code or <strong>3</strong> for both.
+      Send <bdi dir="rtl" lang="he">ביטול</bdi> to cancel the menu. Each choice expires after 5 minutes.
+    </div>
+    <p class="phoneNote">Keep your topic private. Anyone who knows it can read messages and request builds when the listener and alerts are on. Messages use numbered labels or your aliases. Files and logs stay on this PC.</p>
     <div id="phoneFeedback" role="status"></div>
     <div class="phoneActions">
       <button id="phoneDisable" hidden>Turn off &amp; forget</button>

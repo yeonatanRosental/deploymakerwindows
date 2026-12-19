@@ -49,6 +49,11 @@ def send(topic, *, test=False):
     """Send a fixed message only. Never include manifest data or repository identifiers."""
     text = ("Test alert. Your phone can receive RepoPack notifications." if test else
             "Package declarations changed. Open RepoPack on your PC to review the differences.")
+    publish(topic, text)
+
+
+def publish(topic, text):
+    """Publish a fixed alert, numbered summary or menu with locally configured aliases."""
     payload = json.dumps(dict(topic=topic, title="RepoPack", message=text))
     client = http.client.HTTPSConnection("ntfy.sh", timeout=8)
     try:

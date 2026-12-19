@@ -8,6 +8,8 @@
 
 Build Windows x64 dependency bundles from Linux. RepoPack exports a Git snapshot and its Windows `node_modules` into separate RAR files. It can check `dev` against each project's main branch at 02:00 and send a phone alert when package declarations differ.
 
+> With the [Code Whitening Service configured](#optional-code-whitening-service), clicking **Code** or **Modules** opens the RAR's folder and launches the service in a **new browser window**. The dashboard stays on your selected build. You choose which file to upload.
+
 [Quick start](#quick-start) · [Phone commands](#phone-commands) · [Phone alerts](#phone-alerts) · [Package comparison](#package-comparison) · [Build and download](#build-and-download) · [Code Whitening Service](#optional-code-whitening-service) · [Build history](#build-history)
 
 ## Phone commands
@@ -118,8 +120,9 @@ Local settings, delivery records and topics stay in ignored files. Keep `repos.j
 
 1. Select an app. **Latest dev** fetches the remote `dev` branch over HTTPS without switching branches or changing working files. **Local** includes uncommitted edits and new files that Git has not ignored.
 2. Choose **Source code**, **node_modules** or both. Watch progress in **All builds**. Each verified archive becomes available as soon as it is ready.
-3. Choose the files from the same build row. By default, **Code** and **Modules** download each RAR. Extract them into the same empty directory on Windows, preferably a short path like `C:\apps`. The two archives share a top-level app folder.
-4. Use Windows x64 Node.js 24 and supply any required environment files. Run your project's build or start scripts. Running `npm ci` on the destination replaces the extracted dependencies.
+3. Click **Code** or **Modules** in the same build row. By default, each click downloads a RAR. If you set `CODE_WHITENING_SERVICE_URL`, each click shows the RAR in your file manager and opens the **Code Whitening Service** in a separate browser window.
+4. On Windows, extract both archives into the same empty directory, preferably a short path like `C:\apps`. The two archives share a top-level app folder.
+5. Use Windows x64 Node.js 24 and supply any required environment files. Run your project's build or start scripts. Running `npm ci` on the destination replaces the extracted dependencies.
 
 The source archive excludes `.git`, `dist`, `node_modules`, build output, local environment files, npm configuration, key files and previous archives. Environment templates are retained. Inspect archives before sharing them because filename filters cannot detect secrets embedded in code or examples.
 
@@ -131,7 +134,7 @@ If you use a Code Whitening Service, copy [.env.example](.env.example) to `.env`
 
 Restart the dashboard after changing the setting. For a systemd installation, run `systemctl --user restart windowspack-web.service` once the queue is idle.
 
-With a URL configured, **Code** and **Modules** reveal the verified RAR in your desktop file manager and open the service in a separate browser window. Choose what to upload there. RepoPack sends no archives, file paths or build details to the service. If your browser blocks the popup, use the **Open Code Whitening Service** link above the list.
+RepoPack verifies the selected RAR before opening the service. If your browser blocks the new window, use the **Open Code Whitening Service** link above the build list. Uploads are manual. RepoPack sends no archives, file paths or build details to the service.
 
 The dashboard uses the Linux desktop's FileManager1 interface through `busctl`, with `gio` as a fallback to open the folder. Reused modules can be in an older build folder. Leave the setting empty to keep browser downloads.
 

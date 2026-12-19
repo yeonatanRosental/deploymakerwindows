@@ -130,6 +130,10 @@ The Windows build runs `npm install --include=dev` followed by `npm ci --include
 
 ### Optional Code Whitening Service
 
+[![Clicking Code or Modules highlights the matching PixelDesk RAR in the file manager and opens the Code Whitening Service in a separate browser window](docs/media/code-whitening.webp)](docs/media/code-whitening.png)
+
+[View the full-size still](docs/media/code-whitening.png). The preview uses a fictional project and simulated file manager and service windows. The dashboard stays open while you choose the file to upload.
+
 If you use a Code Whitening Service, copy [.env.example](.env.example) to `.env` beside `server.py`. Set `CODE_WHITENING_SERVICE_URL` to your service's HTTPS address. Leave credentials, query parameters and fragments out of the address. Keep `.env` private. A process environment variable with the same name takes priority.
 
 Restart the dashboard after changing the setting. For a systemd installation, run `systemctl --user restart windowspack-web.service` once the queue is idle.

@@ -172,7 +172,7 @@
       else visible.delete(entry.target)
     }
   })
-  // On small screens all six toys sit together below the build history.
+  // When the side margins are narrow, all six toys sit below the build history.
   observer.observe(orbit.canvas)
   observer.observe(toys[0].canvas)
   const pixel=(c,rows,x,y,s,palette)=>{
@@ -301,7 +301,7 @@
     if(!enabled){$('catmsg').textContent='FX OFF. cat asleep.';return}
     surge=13
     const phrases=['You are now extremely online.','Someone let the cat into the server.','Downloading more RAM…','Please insert floppy disk 97 of 98.','Your computer wants a hug.','Task failed successfully.','Let’s all love Lain!']
-    const steps=w<600?7:14
+    const steps=14
     for(let i=0;i<steps;i++){
       const box=document.createElement('div')
       box.className='prank'

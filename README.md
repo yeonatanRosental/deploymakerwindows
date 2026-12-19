@@ -1,8 +1,8 @@
 # Deploy Maker Windows
 
-Build Windows x64 dependency bundles from a Linux machine. RepoPack is a local dashboard and command-line tool that exports a Git snapshot and its Windows `node_modules` into separate RAR files. A systemd timer can check the `dev` branch of each selected repository every night.
+Build Windows x64 dependency bundles from a Linux machine. RepoPack is a local desktop dashboard and command-line tool that exports a Git snapshot and its Windows `node_modules` into separate RAR files. A systemd timer can check the `dev` branch of each selected repository every night.
 
-**[▶ 30-second video walkthrough (MP4)](https://raw.githubusercontent.com/yeonatanRosental/deploymakerwindows/main/docs/media/walkthrough.mp4)** · [Animated preview](#build-and-download) · [Screenshots](#screenshots) · [Quick start](#quick-start)
+**[▶ 30-second video walkthrough (MP4)](https://raw.githubusercontent.com/yeonatanRosental/deploymakerwindows/main/docs/media/walkthrough.mp4)** · [Animated preview](#build-and-download) · [Build history](#build-history) · [Quick start](#quick-start)
 
 [![RepoPack desktop dashboard showing the latest dev branch, Windows x64 packages and two separate RAR downloads](docs/media/dashboard.png)](docs/media/dashboard.png)
 
@@ -97,23 +97,12 @@ python3 verify.py ExampleApp
 
 Unit tests use temporary fixtures. The second command extracts the latest paired build into a temporary directory and checks the dependencies with Windows Node.js under Wine. Omit the repository name to verify every configured app.
 
-## Screenshots
+## Build history
 
-Select a screenshot to open it at full size.
-
-<table>
-  <tr>
-    <th width="80%">Build history</th>
-    <th width="20%">Mobile layout</th>
-  </tr>
-  <tr>
-    <td><a href="docs/media/history.png"><img src="docs/media/history.png" alt="All builds shows a frontend install, an unchanged dev branch, and a new build reusing previous modules"></a></td>
-    <td><a href="docs/media/mobile.png"><img src="docs/media/mobile.png" alt="Narrow dashboard with stacked archive options and both downloads"></a></td>
-  </tr>
-</table>
+[![All builds shows a frontend install, an unchanged dev branch, and a new build reusing previous modules](docs/media/history.png)](docs/media/history.png)
 
 **All builds** shows the current npm step and file count. **Unchanged** links to both previous archives. **Reused modules** means a new source archive is paired with an existing dependency download.
 
-### Dashboard theme
+## Dashboard theme
 
 The retro interface has a motion toggle, a stills gallery and a popup cascade that closes with Escape. **Stills + credits** links to the source of each image. The gallery uses third-party imagery including stills from *Serial Experiments Lain*. Credits and links are in [web/wired.js](web/wired.js). All images load locally.

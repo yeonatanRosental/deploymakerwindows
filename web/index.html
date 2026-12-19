@@ -2,7 +2,6 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#110d1f">
   <title>serial experiments lain ✦ RepoPack // THE WIRED</title>
   <link rel="icon" href="/mark.svg">
@@ -36,7 +35,6 @@
       <div class="window repos-window">
         <div class="bar"><span data-icon="repo"></span>repositories <span id="count"></span>
           <button id="refresh" class="icon" aria-label="Refresh repositories" title="Refresh repositories" data-icon="refresh"></button>
-          <button id="close" class="icon mobile" aria-label="Close repositories" data-icon="close"></button>
         </div>
         <div class="search"><span data-icon="search"></span><input type="search" id="search" aria-label="Find a repository" placeholder="Find a repository"><kbd>/</kbd></div>
         <nav id="repos" aria-label="Repositories"></nav>
@@ -55,10 +53,8 @@
         <span class="micro www"><b>WWW</b> FOREVER</span>
       </div>
     </aside>
-    <button id="overlay" aria-label="Close sidebar" tabindex="-1"></button>
     <main>
       <header>
-        <button class="mobile icon" id="menu" data-icon="menu" aria-label="Show repositories"></button>
         <div class="tabs">
           <button class="tab selected" id="archives"><span data-icon="archive"></span>Archives</button>
           <button class="tab" id="activity">All builds <span id="running"></span></button>

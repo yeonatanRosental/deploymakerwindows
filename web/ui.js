@@ -15,7 +15,6 @@ const icons = {
   download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
   check: '<path d="m5 12 4 4L19 6"/>',
   close: '<path d="m6 6 12 12M6 18 18 6"/>',
-  menu: '<path d="M3 5h18M3 12h18M3 19h18"/>',
   loader: '<path d="M12 3a9 9 0 1 1-9 9"/>',
 }
 const icon = name => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">'+icons[name]+'</svg>'
@@ -67,7 +66,6 @@ function choose(repo) {
   $('modulesLabel').hidden=!repo.packages.length
   $('packages').innerHTML=repo.packages.map(p=>`<span>${esc(p)}</span>`).join('')
   view(false)
-  document.body.classList.remove('open')
 }
 function view(showActivity) {
   activity=showActivity
@@ -206,11 +204,11 @@ $('filter').onchange=render
 $('refresh').onclick=()=>load().finally(schedulePoll)
 $('search').oninput=sidebar
 $('source').onchange=$('code').onchange=$('modules').onchange=controls
-$('menu').onclick=()=>document.body.classList.add('open')
-$('close').onclick=$('overlay').onclick=()=>document.body.classList.remove('open')
 document.addEventListener('keydown',e=>{
-  if(e.key==='Escape') document.body.classList.remove('open')
-  if(e.key==='/' && e.target!==$('search')){ e.preventDefault();document.body.classList.add('open');$('search').focus() }
+  if(e.key==='/' && e.target!==$('search')){
+    e.preventDefault()
+    $('search').focus()
+  }
 })
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden) clearTimeout(pollTimer)
